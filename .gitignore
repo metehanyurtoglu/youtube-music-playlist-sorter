@@ -216,3 +216,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project-specific: credentials & local state (NEVER commit these)
+browser.json
+oauth.json
+config.json
+sync_log*.json
+
+# Local notes
+DEVELOPMENT.md

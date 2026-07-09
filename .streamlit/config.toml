@@ -1,0 +1,6 @@
+# Hide Streamlit's Deploy button and developer menu for a clean interface.
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

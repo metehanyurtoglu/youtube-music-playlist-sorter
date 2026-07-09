@@ -1,0 +1,9 @@
+ytmusicapi>=1.12
+streamlit>=1.59
+pandas>=2.0
+
+# Optional but recommended: PyICU for exact locale-aware collation.
+# Without it the app uses a built-in approximation (see README).
+#   Linux/macOS:  pip install PyICU   (requires the ICU library)
+#   Windows:      install a prebuilt wheel matching your Python version from
+#                 https://github.com/cgohlke/pyicu-build/releases
