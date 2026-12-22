@@ -31,12 +31,15 @@ class NotConnectedError(RuntimeError):
     """There is no saved session, or YouTube no longer accepts it."""
 
 
-def save_session(raw_headers: str) -> None:
-    """Store the request headers copied from a signed-in browser."""
-    headers = json.loads(ytmusicapi.setup(headers_raw=raw_headers))
+def save_session(headers: dict[str, str]) -> None:
     kept = {name: value for name, value in headers.items() if name.lower() in REQUIRED_HEADERS}
     AUTH_FILE.write_text(json.dumps(kept, indent=4), encoding="utf-8")
     os.chmod(AUTH_FILE, 0o600)
+
+
+def parse_copied_headers(text: str) -> dict[str, str]:
+    """Read request headers copied from the developer tools of a browser."""
+    return json.loads(ytmusicapi.setup(headers_raw=text))
 
 
 def connect() -> YTMusic:

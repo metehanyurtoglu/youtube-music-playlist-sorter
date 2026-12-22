@@ -49,12 +49,16 @@ the ICU rules exactly; without it, a built-in approximation is used.
 
 ## Connecting your account
 
-The app asks for the request headers of a signed-in browser session on the first
-run and explains where to find them. They are saved in `browser.json` and only
-sent to YouTube.
+Click **Sign in with Google** in the app. A separate Chrome or Edge window opens,
+you sign in there, and it closes by itself. When the session expires, click the
+button again; Google usually still remembers you in that window.
 
-> `browser.json` works like a password for your account. It is in `.gitignore`;
-> do not share it.
+The app reads only the YouTube Music cookies from that window and never sees your
+password. If neither browser is installed, you can paste the request headers from
+another browser instead.
+
+> `browser.json` and `browser_profile/` work like a password for your account.
+> They stay on your computer and are in `.gitignore`; do not share them.
 
 ## Command line
 
@@ -84,7 +88,8 @@ retried with increasing delays when YouTube throttles them.
 | | |
 | --- | --- |
 | `app.py`, `ui/` | Web interface (Streamlit) |
-| `playlist_sorter/client.py` | Sign-in and requests to YouTube Music |
+| `playlist_sorter/client.py` | Requests to YouTube Music |
+| `playlist_sorter/browser_login.py` | Signing in through a browser window |
 | `playlist_sorter/collation.py` | Turkish and English sorting rules |
 | `playlist_sorter/moves.py` | Works out the fewest moves |
 | `playlist_sorter/in_place.py`, `sorted_copy.py` | The two ways to sort |
