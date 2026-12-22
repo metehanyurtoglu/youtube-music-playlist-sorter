@@ -40,7 +40,8 @@ def test_expired_session():
 
 
 def test_only_required_headers_are_saved():
-    client.save_session("cookie: __Secure-3PAPISID=abc\nx-goog-authuser: 0\nx-browser-year: 2026")
+    copied = "cookie: __Secure-3PAPISID=abc\nx-goog-authuser: 0\nx-browser-year: 2026"
+    client.save_session(client.parse_copied_headers(copied))
     saved = json.loads(client.AUTH_FILE.read_text())
     assert "cookie" in saved
     assert "x-browser-year" not in saved

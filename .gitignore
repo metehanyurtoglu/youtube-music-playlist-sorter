@@ -219,6 +219,7 @@ __marimo__/
 
 # Project-specific: credentials & local state (NEVER commit these)
 browser.json
+browser_profile/
 oauth.json
 config.json
 pending_copies/
