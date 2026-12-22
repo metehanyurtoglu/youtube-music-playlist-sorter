@@ -59,14 +59,14 @@ sent to YouTube.
 ## Command line
 
 ```bash
-python sync.py "My Playlist" --by artist        # sort in place, asks before changing anything
-python sync.py "My Playlist" --undo             # go back to the order before the last sort
-python bulk_sort.py "My Playlist" --by album    # create a sorted copy
-python auth_check.py                            # test the connection
+python -m playlist_sorter list
+python -m playlist_sorter sort "My Playlist" --by artist   # shows the moves and asks first
+python -m playlist_sorter undo "My Playlist"
+python -m playlist_sorter copy "My Playlist" --by album
 ```
 
-`--desc`, `--locale tr_TR|en_US` and `--ignore-prefixes` work with both sorting
-commands.
+`sort` and `copy` also accept `--desc`, `--locale tr_TR|en_US` and
+`--ignore-prefixes`.
 
 ## How it works
 
@@ -79,7 +79,16 @@ The original order is saved in `backups/` before the first move. If a sort is
 interrupted, the saved order is kept until a later run finishes. Requests are
 retried with increasing delays when YouTube throttles them.
 
-## Development
+## Code
+
+| | |
+| --- | --- |
+| `app.py`, `ui/` | Web interface (Streamlit) |
+| `playlist_sorter/client.py` | Sign-in and requests to YouTube Music |
+| `playlist_sorter/collation.py` | Turkish and English sorting rules |
+| `playlist_sorter/moves.py` | Works out the fewest moves |
+| `playlist_sorter/in_place.py`, `sorted_copy.py` | The two ways to sort |
+| `playlist_sorter/__main__.py` | Command line |
 
 ```bash
 pip install -r requirements-dev.txt
