@@ -10,11 +10,12 @@ the command line.
 
 ## Why
 
-I wrote this when YouTube Music had no alphabetical sorting. The Android app has
-since started to roll out title, artist and album sorting, which is enough for
-many people. This tool is still useful if you want to:
+YouTube Music has no alphabetical sorting for most users. Title, artist and album
+sorting was spotted in the Android app in May 2026, but it is being enabled
+account by account and many people still do not have it. This tool works
+regardless, and it can also:
 
-- change the stored order of the playlist itself, or make a sorted copy
+- reorder the playlist itself, or make a sorted copy
 - sort by Turkish rules, where `ç ğ ı ö ş ü` are separate letters
 - ignore a leading "The", "A" or "An"
 - preview every move and undo the result
