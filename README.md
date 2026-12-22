@@ -1,151 +1,101 @@
-# 🎵 YouTube Music Playlist Sorter
+# YouTube Music Playlist Sorter
 
 [![tests](https://github.com/metehanyurtoglu/youtube-music-playlist-sorter/actions/workflows/tests.yml/badge.svg)](https://github.com/metehanyurtoglu/youtube-music-playlist-sorter/actions/workflows/tests.yml)
 
-Sort your YouTube Music playlists alphabetically — something YouTube Music
-still can't do on its own. Comes with a clean web interface, Turkish and
-English sorting rules, and a smart sync mode that only moves the tracks
-that are out of place.
+Sorts a YouTube Music playlist by title, artist or album, moving only the tracks
+that are out of place. Runs on your own computer, with a web interface or from
+the command line.
 
-![YouTube Music Playlist Sorter](screenshot.png)
+![Playlist Sorter](screenshot.png)
 
-## ✨ Features
+## Why
 
-- 🖥️ **Web interface** — pick a playlist, preview exactly which tracks will
-  move, then sort with one click and a live progress bar.
-- 🔀 **Sync in place** — moves only the out-of-place tracks. Added 5 songs to
-  a sorted playlist? Only ~5 moves happen, and the playlist keeps its URL,
-  followers and history.
-- 📄 **Sorted copy** — creates a new `<name> (Sorted)` playlist and never
-  touches the original. Interrupted runs resume without duplicating anything.
-- 🌍 **Language-aware sorting** — Turkish (`ç ğ ı ö ş ü` as proper letters,
-  `ı` before `i`) or English rules, suggested automatically from the playlist
-  name. Identical titles are tie-broken by artist.
-- 🔑 **Easy sign-in** — the app walks you through connecting your own
-  YouTube Music account on first launch. No API keys, no quotas.
-- 🌙 **Dark mode**, playlist cover art, per-playlist preference memory, and an
-  optional "ignore leading The/A/An" rule.
-- ⌨️ **CLI included** — both modes are also available as terminal commands
-  for scripting.
+YouTube Music has no alphabetical sorting for most users. Title, artist and album
+sorting was spotted in the Android app in May 2026, but it is being enabled
+account by account and many people still do not have it. This tool works
+regardless, and it can also:
 
-## 🚀 Installation
+- reorder the playlist itself, or make a sorted copy
+- sort by Turkish rules, where `ç ğ ı ö ş ü` are separate letters
+- ignore a leading "The", "A" or "An"
+- preview every move and undo the result
+- script it
 
-Requires [Python 3.10+](https://www.python.org/downloads/).
+The official YouTube Data API was not an option: every move costs 50 quota units
+and the daily limit is 10,000. This project uses the unofficial
+[ytmusicapi](https://github.com/sigma67/ytmusicapi) instead, so a change on
+YouTube's side can break it.
 
-### Windows — quick start
+## Installation
 
-1. ⬇️ Download the project: **Code → Download ZIP** (or `git clone`) and
-   extract it.
-2. ▶️ Double-click **`start.bat`**.
+Requires Python 3.10 or newer.
 
-That's it — the first run installs everything automatically and opens the app
-in your browser.
+On Windows, download the project and double-click `start.bat`. It installs the
+dependencies on the first run and opens the app.
 
-### Manual setup (all platforms)
+On other systems:
 
 ```bash
 git clone https://github.com/metehanyurtoglu/youtube-music-playlist-sorter.git
 cd youtube-music-playlist-sorter
 python -m venv venv
-venv\Scripts\activate          # Windows  (Linux/macOS: source venv/bin/activate)
+source venv/bin/activate
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-> 💡 Optional: install [PyICU](https://pypi.org/project/PyICU/) for exact ICU
-> collation. Without it a built-in approximation is used — the Turkish
-> alphabet is still handled correctly. On Windows grab a prebuilt wheel from
-> [cgohlke/pyicu-build](https://github.com/cgohlke/pyicu-build/releases);
-> on Linux/macOS `pip install PyICU` (needs `libicu-dev` or equivalent).
+[PyICU](https://pypi.org/project/PyICU/) is optional. With it, sorting follows
+the ICU rules exactly; without it, a built-in approximation is used.
 
-## 🔑 First run — connect your account
+## Connecting your account
 
-The app signs in with the same request headers your browser uses. On first
-launch it shows a guided setup screen:
+The app asks for the request headers of a signed-in browser session on the first
+run and explains where to find them. They are saved in `browser.json` and only
+sent to YouTube.
 
-1. 🕵️ Open a **private/incognito window** and sign in at
-   [music.youtube.com](https://music.youtube.com).
-2. 🔧 Press **F12** → **Network** tab → type `browse` into the filter →
-   refresh the page.
-3. 📋 Click a **POST** request named `browse`, scroll to **Request Headers**,
-   select the whole section and copy it (the long `cookie` line must be
-   included).
-4. 🚪 Close the incognito window **without logging out** — this keeps the
-   copied session valid much longer.
-5. 📥 Paste everything into the setup screen and click **Save and connect**.
+> `browser.json` works like a password for your account. It is in `.gitignore`;
+> do not share it.
 
-Your credentials are stored locally as `browser.json` and are never sent
-anywhere except to YouTube itself.
-
-> ⚠️ **`browser.json` contains your YouTube session cookies.** Anyone who has
-> it can act as your account. It is `.gitignore`d — never commit or share it.
-> When the session eventually expires (typically after weeks), the app tells
-> you and shows the setup screen again.
-
-## 📖 Usage
-
-1. 🎧 Pick a playlist in the sidebar.
-2. 🌍 Check the sort language — it's suggested from the playlist name, and
-   your choice is remembered per playlist.
-3. 👀 Review the plan: the metrics row shows how many tracks are out of
-   place, and the table lists exactly which tracks will move where. The full
-   before/after comparison is one click away.
-4. Choose an action:
-   - 🔀 **Sync in place** — sorts the playlist itself with the minimum number
-     of moves, then re-checks the result.
-   - 📄 **Create sorted copy** — builds a new private `<name> (Sorted)`
-     playlist, leaving the original untouched.
-
-### Command line
+## Command line
 
 ```bash
-# Preview and apply an in-place sort (shows the plan, asks for confirmation)
-python sync.py "My Playlist" --locale tr_TR
-
-# Create a sorted copy
-python bulk_sort.py "My Playlist" --locale en_US --ignore-prefixes
-
-# Check the connection and list your playlists
-python auth_check.py
+python -m playlist_sorter list
+python -m playlist_sorter sort "My Playlist" --by artist   # shows the moves and asks first
+python -m playlist_sorter undo "My Playlist"
+python -m playlist_sorter copy "My Playlist" --by album
 ```
 
-## 🤔 Why does this exist?
+`sort` and `copy` also accept `--desc`, `--locale tr_TR|en_US` and
+`--ignore-prefixes`.
 
-- YouTube Music has **no alphabetical sorting** for your own playlists.
-- The official YouTube Data API is not a realistic option: reordering a
-  1000-track playlist costs ~50,000 quota units against a 10,000/day limit.
-  This tool uses the unofficial
-  [ytmusicapi](https://github.com/sigma67/ytmusicapi) instead — no quotas.
-- Alphabetical order depends on language: in Turkish `ç ğ ı ö ş ü` are
-  separate letters with their own positions, which generic sorting gets wrong.
+## How it works
 
-## 🧠 How syncing works
+The longest run of tracks that are already in the right relative order stays put.
+Every other track is moved once, directly to its final place, so adding five songs
+to a sorted playlist takes about five moves. The playlist is then fetched again
+and compared with the expected order.
 
-The current and target orders are diffed with a longest-increasing-subsequence
-pass: tracks already in relative order stay put, everything else is moved
-directly to its final position — one API move per misplaced track. Moves are
-rate-limited, and the playlist is re-fetched afterwards to verify the result.
+The original order is saved in `backups/` before the first move. If a sort is
+interrupted, the saved order is kept until a later run finishes. Requests are
+retried with increasing delays when YouTube throttles them.
 
-## 🛠️ Development
+## Code
 
-```
-app.py          Streamlit web UI (entry point)
-sorter.py       shared core: playlist fetching + collation rules
-bulk_sort.py    sorted-copy mode (CLI + library function)
-sync.py         in-place sync mode (CLI + library function)
-auth_check.py   connection test utility
-test_*.py       pytest suites
-start.bat       one-click launcher for Windows
-```
+| | |
+| --- | --- |
+| `app.py`, `ui/` | Web interface (Streamlit) |
+| `playlist_sorter/client.py` | Sign-in and requests to YouTube Music |
+| `playlist_sorter/collation.py` | Turkish and English sorting rules |
+| `playlist_sorter/moves.py` | Works out the fewest moves |
+| `playlist_sorter/in_place.py`, `sorted_copy.py` | The two ways to sort |
+| `playlist_sorter/__main__.py` | Command line |
 
 ```bash
 pip install -r requirements-dev.txt
+ruff check .
 pytest
 ```
 
-Tests cover the collation rules (Turkish and English), the minimal-move
-computation, and the preference storage. CI runs them on Windows and Linux.
-
-## 📄 License
+## License
 
 [MIT](LICENSE)

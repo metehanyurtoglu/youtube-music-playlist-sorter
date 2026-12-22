@@ -221,7 +221,9 @@ __marimo__/
 browser.json
 oauth.json
 config.json
+pending_copies/
 sync_log*.json
+backups/
 
 # Local notes
 DEVELOPMENT.md
