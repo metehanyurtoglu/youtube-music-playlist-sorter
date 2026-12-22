@@ -222,6 +222,7 @@ browser.json
 oauth.json
 config.json
 sync_log*.json
+backups/
 
 # Local notes
 DEVELOPMENT.md

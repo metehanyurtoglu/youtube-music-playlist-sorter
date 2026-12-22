@@ -1,9 +1,5 @@
-"""Collation and locale-suggestion tests for sorter.py.
-
-Run with: pytest test_sorter.py
-"""
-
 import pytest
+from ytmusicapi.exceptions import YTMusicServerError
 
 import sorter
 from sorter import sort_tracks, strip_prefix, suggest_locale
@@ -22,9 +18,7 @@ def titles(tracks):
     return [t["title"] for t in tracks]
 
 
-# Titles chosen so Turkish and English collation produce different orders:
-# ç/ğ/ı-İ/ö/ş/ü are distinct letters in Turkish (c < ç, g < ğ, ı < i,
-# o < ö, s < ş, u < ü) but accent-variants of the base letter in English.
+# These titles sort differently in Turkish, where ç ğ ı ö ş ü are letters of their own.
 MIXED = [
     "şarkı", "cuma", "ülke", "Işık", "öykü", "doğa",
     "çise", "iğne", "umut", "sonbahar", "oyun", "dogma",
@@ -60,19 +54,19 @@ def test_english_collation():
 
 
 def test_fallback_turkish_collation():
-    # The pure-Python fallback must respect Turkish alphabet order too.
-    key = sorter._fallback_key("tr_TR")
-    assert sorted(MIXED, key=key) == TURKISH_ORDER
+    assert sorted(MIXED, key=sorter._turkish_key) == TURKISH_ORDER
+
+
+def test_fallback_english_collation():
+    assert sorted(MIXED, key=sorter._english_key) == ENGLISH_ORDER
 
 
 def test_fallback_english_is_case_insensitive():
-    key = sorter._fallback_key("en_US")
-    assert sorted(["banana", "Apple", "cherry"], key=key) == ["Apple", "banana", "cherry"]
+    assert sorted(["banana", "Apple", "cherry"], key=sorter._english_key) == ["Apple", "banana", "cherry"]
 
 
 @requires_icu
 def test_turkish_dotless_i_ordering():
-    # Turkish alphabet: I/ı comes before İ/i.
     mixed = ["istanbul", "ırmak", "İzmir", "Isparta"]
     result = titles(sort_tracks(as_tracks(mixed), "tr_TR"))
     dotless = [result.index("ırmak"), result.index("Isparta")]
@@ -109,17 +103,81 @@ def test_same_title_sorts_by_artist():
     ]
 
 
-def test_playlist_prefs_roundtrip(tmp_path):
+ALBUMS = [
+    {"title": "Hurt", "artists": "Johnny Cash", "album": "American IV"},
+    {"title": "Angel", "artists": "Massive Attack", "album": "Mezzanine"},
+    {"title": "Live set", "artists": "Bicep", "album": ""},
+    {"title": "Teardrop", "artists": "Massive Attack", "album": "Mezzanine"},
+]
+
+
+@pytest.mark.parametrize(
+    ("sort_by", "expected"),
+    [
+        ("title", ["Angel", "Hurt", "Live set", "Teardrop"]),
+        ("artist", ["Live set", "Hurt", "Angel", "Teardrop"]),
+        ("album", ["Hurt", "Angel", "Teardrop", "Live set"]),
+    ],
+)
+def test_sort_fields(sort_by, expected):
+    assert titles(sort_tracks(ALBUMS, "en_US", sort_by=sort_by)) == expected
+
+
+def test_descending():
+    assert titles(sort_tracks(ALBUMS, "en_US", descending=True)) == ["Teardrop", "Live set", "Hurt", "Angel"]
+
+
+def test_unknown_sort_field():
+    with pytest.raises(ValueError):
+        sort_tracks(ALBUMS, "en_US", sort_by="year")
+
+
+def failing(*statuses):
+    """A request that fails with each status in turn and then succeeds."""
+    responses = list(statuses)
+    calls = []
+
+    def request():
+        calls.append(1)
+        if responses:
+            raise YTMusicServerError(f"Server returned HTTP {responses.pop(0)}: error.")
+        return "ok"
+
+    return request, calls
+
+
+def test_call_api_retries_when_throttled():
+    request, calls = failing(429, 503)
+    assert sorter.call_api(request, delay=0) == "ok"
+    assert len(calls) == 3
+
+
+def test_call_api_gives_up():
+    request, calls = failing(*[500] * 9)
+    with pytest.raises(YTMusicServerError):
+        sorter.call_api(request, delay=0)
+    assert len(calls) == 4
+
+
+def test_call_api_does_not_repeat_additions_after_server_errors():
+    request, calls = failing(500)
+    with pytest.raises(YTMusicServerError):
+        sorter.call_api(request, repeatable=False, delay=0)
+    assert len(calls) == 1
+
+
+def test_call_api_reports_expired_session():
+    request, _ = failing(401)
+    with pytest.raises(sorter.AuthExpiredError):
+        sorter.call_api(request, delay=0)
+
+
+def test_playlist_prefs_are_kept_per_playlist(tmp_path):
     config = str(tmp_path / "config.json")
     assert sorter.get_playlist_prefs("PL123", config) == {}
-    sorter.save_playlist_prefs("PL123", "tr_TR", True, config)
-    assert sorter.get_playlist_prefs("PL123", config) == {
-        "locale": "tr_TR",
-        "ignore_prefixes": True,
-    }
-    # Saving another playlist must not clobber the first.
-    sorter.save_playlist_prefs("PL456", "en_US", False, config)
-    assert sorter.get_playlist_prefs("PL123", config)["locale"] == "tr_TR"
+    sorter.save_playlist_prefs("PL123", {"locale": "tr_TR", "sort_by": "artist"}, config)
+    sorter.save_playlist_prefs("PL456", {"locale": "en_US"}, config)
+    assert sorter.get_playlist_prefs("PL123", config) == {"locale": "tr_TR", "sort_by": "artist"}
 
 
 def test_strip_prefix():

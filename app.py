@@ -1,32 +1,22 @@
-"""Streamlit UI for youtube-music-playlist-sorter.
-
-Run with: streamlit run app.py
-"""
+"""Web interface. Start with: streamlit run app.py"""
 
 from __future__ import annotations
 
 import math
-import time
 
 import pandas as pd
-import streamlit as st
-
-from bulk_sort import (
-    CHUNK_SIZE,
-    SLEEP_BETWEEN_CHUNKS,
-    bulk_sort_playlist,
-    load_resume_state,
-)
 import requests
+import streamlit as st
 import ytmusicapi
 
+from bulk_sort import CHUNK_SIZE, SLEEP_BETWEEN_CHUNKS, bulk_sort_playlist, load_resume_state
 from sorter import (
-    AUTH_EXPIRED_MSG,
     AUTH_FILE,
+    SORT_FIELDS,
     AuthExpiredError,
-    detect_auth_file,
+    call_api,
+    fetch_playlist,
     get_playlist_prefs,
-    is_auth_error,
     open_ytmusic,
     sanitize_browser_headers,
     save_playlist_prefs,
@@ -35,15 +25,20 @@ from sorter import (
     suggest_locale,
     verify_logged_in,
 )
-from sync import SLEEP_BETWEEN_MOVES, compute_moves, execute_moves, verify_sorted
+from sync import (
+    SLEEP_BETWEEN_MOVES,
+    compute_moves,
+    count_mismatches,
+    load_backup,
+    restore_order,
+    sort_in_place,
+    undo_sort,
+)
 
-LOCALE_LABELS = {"tr_TR": "Türkçe (tr_TR)", "en_US": "English (en_US)"}
+LOCALE_LABELS = {"tr_TR": "Türkçe", "en_US": "English"}
 CACHE_TTL = 120  # seconds
 
 st.set_page_config(page_title="Playlist Sorter", page_icon=None, layout="centered")
-
-
-# ---------------------------------------------------------------- data access
 
 
 @st.cache_resource
@@ -64,20 +59,14 @@ def account_name() -> str:
 @st.cache_data(ttl=CACHE_TTL, show_spinner="Loading playlists...")
 def load_library():
     yt = get_client()
-    playlists = yt.get_library_playlists(limit=None)
-    # Only real, editable playlists (skip auto-generated entries).
+    playlists = call_api(lambda: yt.get_library_playlists(limit=None))
+    # Auto-generated entries such as "Liked music" cannot be reordered.
     return [p for p in playlists if str(p.get("playlistId", "")).startswith(("PL", "VL"))]
 
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner="Loading tracks...")
 def load_tracks(playlist_id: str):
-    yt = get_client()
-    try:
-        return simplify_tracks(yt.get_playlist(playlist_id, limit=None))
-    except Exception as exc:
-        if is_auth_error(exc):
-            raise AuthExpiredError(AUTH_EXPIRED_MSG) from exc
-        raise
+    return simplify_tracks(fetch_playlist(get_client(), playlist_id))
 
 
 def clear_caches() -> None:
@@ -93,8 +82,7 @@ def fmt_duration(seconds: float) -> str:
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_thumbnail(url: str) -> bytes | None:
-    """Download a cover image server-side; browsers sometimes refuse to
-    hotlink googleusercontent images from other origins."""
+    """Fetched here because browsers often refuse to hotlink these images."""
     try:
         response = requests.get(url, timeout=10)
         response.raise_for_status()
@@ -104,7 +92,6 @@ def fetch_thumbnail(url: str) -> bytes | None:
 
 
 def playlist_thumbnail(playlist: dict) -> bytes | None:
-    """Image bytes of the largest available thumbnail, if any."""
     thumbnails = playlist.get("thumbnails") or []
     if not thumbnails:
         return None
@@ -113,9 +100,7 @@ def playlist_thumbnail(playlist: dict) -> bytes | None:
 
 
 def apply_dark_mode_toggle() -> None:
-    """Sidebar dark-mode switch. Streamlit has no public runtime-theme API,
-    so this sets the theme base config and reruns, which re-sends the theme
-    to the browser."""
+    """Streamlit has no public API for switching themes at runtime, hence st._config."""
     if "dark_mode" not in st.session_state:
         try:
             st.session_state.dark_mode = st.context.theme.type == "dark"
@@ -130,7 +115,6 @@ def apply_dark_mode_toggle() -> None:
 
 
 def render_credentials_setup(problem: str | None = None) -> None:
-    """First-run wizard: create browser.json by pasting request headers."""
     st.header("Connect to YouTube Music")
     if problem:
         st.error(problem)
@@ -173,8 +157,6 @@ def render_credentials_setup(problem: str | None = None) -> None:
             st.rerun()
 
 
-# ---------------------------------------------------------------- auth gate
-
 try:
     library = load_library()
 except FileNotFoundError:
@@ -183,8 +165,6 @@ except FileNotFoundError:
 except (ValueError, AuthExpiredError) as exc:
     render_credentials_setup(str(exc))
     st.stop()
-
-# ---------------------------------------------------------------- sidebar
 
 with st.sidebar:
     st.title("Playlist Sorter")
@@ -201,10 +181,8 @@ with st.sidebar:
     playlist_id = selected["playlistId"]
     playlist_name = selected.get("title", playlist_id)
 
-    # Saved per-playlist preferences win over the name-based suggestion.
     prefs = get_playlist_prefs(playlist_id)
-    suggested = suggest_locale(playlist_name)
-    default_locale = prefs.get("locale", suggested)
+    default_locale = prefs.get("locale") or suggest_locale(playlist_name)
 
     locale = st.radio(
         "Sort language",
@@ -213,14 +191,16 @@ with st.sidebar:
         index=list(LOCALE_LABELS).index(default_locale),
         key=f"locale_{playlist_id}",
     )
-    if "locale" in prefs:
-        st.caption("Restored from this playlist's saved preferences.")
-    else:
-        st.caption(
-            f"Suggested from the playlist name: {LOCALE_LABELS[suggested]}."
-            + (" You overrode the suggestion." if locale != suggested else "")
-        )
-
+    sort_by = st.selectbox(
+        "Sort by",
+        SORT_FIELDS,
+        format_func=str.capitalize,
+        index=SORT_FIELDS.index(prefs.get("sort_by", "title")),
+        key=f"field_{playlist_id}",
+    )
+    descending = st.checkbox(
+        "Z to A", value=prefs.get("descending", False), key=f"desc_{playlist_id}"
+    )
     ignore_prefixes = st.checkbox(
         'Ignore leading "The", "A", "An"',
         value=prefs.get("ignore_prefixes", False),
@@ -237,14 +217,9 @@ with st.sidebar:
         clear_caches()
         st.rerun()
 
-    signed_in = account_name()
-    auth_file = detect_auth_file()
-    st.caption(
-        (f"Account: {signed_in} · " if signed_in else "") + f"credentials: {auth_file}"
-    )
+    if account := account_name():
+        st.caption(f"Account: {account}")
 
-
-# ---------------------------------------------------------------- analysis
 
 try:
     tracks = load_tracks(playlist_id)
@@ -252,7 +227,14 @@ except (FileNotFoundError, ValueError, AuthExpiredError) as exc:
     render_credentials_setup(str(exc))
     st.stop()
 
-target = sort_tracks(tracks, locale, ignore_prefixes=ignore_prefixes)
+options = {
+    "locale": locale,
+    "ignore_prefixes": ignore_prefixes,
+    "sort_by": sort_by,
+    "descending": descending,
+}
+order_label = f"{sort_by}, {LOCALE_LABELS[locale]}" + (", Z to A" if descending else "")
+target = sort_tracks(tracks, **options)
 syncable = all(t["setVideoId"] for t in tracks)
 moves = compute_moves(tracks, target) if syncable else []
 moving_ids = {m["track"]["setVideoId"] for m in moves}
@@ -284,20 +266,14 @@ if not syncable:
     )
 elif not moves:
     st.success(
-        f"Already sorted — all {len(tracks)} tracks match the "
-        f"{LOCALE_LABELS[locale]} order. Nothing to do."
+        f"Already sorted by {order_label}."
     )
-
-# ---------------------------------------------------------------- plan details
 
 if moves:
     st.subheader(f"Planned moves — {len(moving_ids)} of {len(tracks)} tracks")
     st.caption(
-        f"Only the tracks that need to move are listed here; the other "
-        f"{len(tracks) - len(moving_ids)} stay exactly where they are. "
-        f"Syncing applies {len(moves)} move operations, one API call each, "
-        f"with a {SLEEP_BETWEEN_MOVES:.1f} s pause between calls. The complete "
-        'before/after list is under "Full order" below.'
+        f"The other {len(tracks) - len(moving_ids)} tracks stay where they are. "
+        'The complete list is under "Full order".'
     )
     current_pos = {t["setVideoId"]: i + 1 for i, t in enumerate(tracks)}
     moves_df = pd.DataFrame(
@@ -315,12 +291,7 @@ if moves:
                  height=min(38 + 35 * len(moves_df), 350))
 
 with st.expander("Full order — current vs. target"):
-    st.caption(
-        "Left: the playlist as it is now. Right: the order after sorting "
-        f"({LOCALE_LABELS[locale]}"
-        + (', leading "The/A/An" ignored' if ignore_prefixes else "")
-        + "). Rows marked with • will move."
-    )
+    st.caption(f"Sorted by {order_label}. Rows marked with • will move.")
 
     def preview_df(items):
         return pd.DataFrame(
@@ -340,8 +311,6 @@ with st.expander("Full order — current vs. target"):
         st.caption("Target")
         st.dataframe(preview_df(target), hide_index=True, height=400)
 
-# ---------------------------------------------------------------- actions
-
 st.divider()
 col_sync, col_copy = st.columns(2)
 
@@ -354,9 +323,8 @@ with col_sync:
     )
     if syncable and moves:
         st.caption(
-            f"Applies the {len(moves)} moves above to this playlist "
-            f"(≈ {fmt_duration(est_sync)}). The playlist keeps its URL, "
-            "followers and history. The order is re-checked afterwards."
+            f"{len(moves)} moves, about {fmt_duration(est_sync)}. "
+            "The current order is saved first, so you can undo this."
         )
     elif syncable:
         st.caption("Nothing to sync — the playlist is already sorted.")
@@ -371,102 +339,74 @@ with col_copy:
     )
     if resume_pending:
         st.caption(
-            "A previous copy run was interrupted. Resuming continues from the "
-            "last successfully added track — nothing is duplicated."
+            "The last copy was interrupted. This finishes it with the options "
+            "it was started with."
         )
     else:
         st.caption(
             f'Creates a new private playlist "{playlist_name} (Sorted)" with '
-            f"all {len(tracks)} tracks in sorted order (≈ {fmt_duration(est_copy)}). "
+            f"all {len(tracks)} tracks (about {fmt_duration(est_copy)}). "
             "This playlist is not modified."
         )
 
-result = st.container()
+backup = load_backup(playlist_id) if syncable else None
+undo_moves = compute_moves(tracks, restore_order(tracks, backup["order"])) if backup else []
+undo_clicked = False
+if undo_moves:
+    undo_clicked = st.button(f"Restore the order from {backup['saved_at']}")
 
-if sync_clicked:
-    with result:
-        progress = st.progress(0.0, text="Preparing moves...")
-        start = time.monotonic()
-        try:
-            execute_moves(
-                get_client(),
-                playlist_id,
-                moves,
-                on_progress=lambda i, total, title: progress.progress(
-                    i / total, text=f"Move {i} of {total}: {title}"
-                ),
-            )
-            progress.progress(1.0, text="Re-fetching playlist to verify the order...")
-            ok, mismatches = verify_sorted(get_client(), playlist_id, locale, ignore_prefixes)
-        except AuthExpiredError as exc:
-            progress.empty()
-            render_credentials_setup(str(exc))
-        except Exception as exc:
-            progress.empty()
-            st.error(
-                f"Sync stopped: {exc}\n\nMoves applied so far are kept. "
-                "Refresh and sync again to finish the rest."
-            )
-            clear_caches()
+
+def show_failure(exc: Exception, hint: str) -> None:
+    if isinstance(exc, AuthExpiredError):
+        render_credentials_setup(str(exc))
+    else:
+        st.error(f"{exc}\n\n{hint}")
+
+
+if sync_clicked or undo_clicked:
+    progress = st.progress(0.0)
+
+    def report_move(i: int, total: int, title: str) -> None:
+        progress.progress(i / total, text=f"Move {i} of {total}: {title}")
+
+    try:
+        if undo_clicked:
+            wanted = restore_order(tracks, backup["order"])
+            undo_sort(get_client(), playlist_id, undo_moves, report_move)
         else:
-            progress.empty()
-            save_playlist_prefs(playlist_id, locale, ignore_prefixes)
-            elapsed = time.monotonic() - start
-            if ok:
-                st.success(
-                    f"Sync complete. {len(moves)} moves applied in "
-                    f"{fmt_duration(elapsed)}. Verification: the playlist now "
-                    f"matches the {LOCALE_LABELS[locale]} order exactly "
-                    "(0 mismatches)."
-                )
-            else:
-                st.warning(
-                    f"Sync finished in {fmt_duration(elapsed)}, but verification "
-                    f"found {mismatches} tracks still out of place — the playlist "
-                    "may have been edited elsewhere meanwhile. Refresh and sync "
-                    "again to correct the remainder."
-                )
-            clear_caches()
+            wanted = target
+            sort_in_place(get_client(), playlist_id, tracks, moves, report_move)
+        mismatches = count_mismatches(get_client(), playlist_id, wanted)
+    except Exception as exc:
+        show_failure(exc, "Moves made so far are kept. Refresh the data and try again.")
+    else:
+        if sync_clicked:
+            save_playlist_prefs(playlist_id, options)
+        if mismatches:
+            st.warning(f"{mismatches} tracks are still out of place. Refresh the data and try again.")
+        else:
+            st.success("Previous order restored." if undo_clicked else f"Sorted by {order_label}.")
+    progress.empty()
+    clear_caches()
 
 if copy_clicked:
-    with result:
-        progress = st.progress(0.0, text="Creating the target playlist...")
-        start = time.monotonic()
-        try:
-            summary = bulk_sort_playlist(
-                get_client(),
-                playlist_id,
-                locale=locale,
-                ignore_prefixes=ignore_prefixes,
-                on_progress=lambda done, total: progress.progress(
-                    done / total,
-                    text=f"Adding tracks in chunks of {CHUNK_SIZE}: {done} of {total} added",
-                ),
-            )
-        except AuthExpiredError as exc:
-            progress.empty()
-            render_credentials_setup(str(exc))
-        except Exception as exc:
-            progress.empty()
-            st.error(
-                f"Copy failed: {exc}\n\nProgress is saved. Press the button "
-                "again to resume from the last successfully added track."
-            )
-        else:
-            progress.empty()
-            save_playlist_prefs(playlist_id, locale, ignore_prefixes)
-            elapsed = time.monotonic() - start
-            url = f"https://music.youtube.com/playlist?list={summary['target_playlist_id']}"
-            details = [
-                f"**{summary['target_title']}** created as a private playlist.",
-                f"{summary['tracks_total']} tracks added in {fmt_duration(elapsed)} "
-                f"({summary['tracks_added']} in this run).",
-            ]
-            if summary["skipped_unavailable"]:
-                details.append(
-                    f"{summary['skipped_unavailable']} tracks were skipped because "
-                    "they are unavailable (deleted or region-blocked videos)."
-                )
-            details.append(f"[Open in YouTube Music]({url})")
-            st.success("\n\n".join(details))
-            clear_caches()
+    progress = st.progress(0.0, text="Creating the playlist...")
+    try:
+        summary = bulk_sort_playlist(
+            get_client(),
+            playlist_id,
+            **options,
+            on_progress=lambda done, total: progress.progress(
+                done / total, text=f"{done} of {total} tracks added"
+            ),
+        )
+    except Exception as exc:
+        show_failure(exc, "Progress is saved. Press the button again to continue.")
+    else:
+        save_playlist_prefs(playlist_id, options)
+        message = f"[{summary['title']}]({summary['url']}) is ready with {summary['tracks']} tracks."
+        if summary["skipped"]:
+            message += f" {summary['skipped']} unavailable tracks were left out."
+        st.success(message)
+    progress.empty()
+    clear_caches()
